@@ -131,6 +131,7 @@ class ScheduleEntity(ToggleEntity):
         self._timestamps = []
         self._next_entries = []
         self._current_slot = None
+        self._released_slot = None
         self._init = True
         self._tags = []
 
@@ -151,6 +152,9 @@ class ScheduleEntity(ToggleEntity):
         """update internal properties when schedule config was changed"""
         if id != self.schedule_id:
             return
+
+        # an edit (also enabling or disabling) never runs the exit actions
+        self._released_slot = None
 
         store = await async_get_registry(self.hass)
         self.schedule = store.async_get_schedule(self.schedule_id)
@@ -197,6 +201,8 @@ class ScheduleEntity(ToggleEntity):
                 await self._action_handler.async_empty_queue(restore_time=9)
             else:
                 await self._action_handler.async_empty_queue()
+
+            await self.async_execute_exit_actions(self._current_slot)
 
             if self._current_slot == (
                 len(self.schedule[const.ATTR_TIMESLOTS]) - 1
@@ -271,6 +277,7 @@ class ScheduleEntity(ToggleEntity):
                     self.name,
                     self.entity_id,
                     skip_initial_execution,
+                    on_released=self.async_track_release(self._current_slot),
                 )
             self._init = False
 
@@ -288,7 +295,12 @@ class ScheduleEntity(ToggleEntity):
 
         if self._state not in [STATE_OFF, const.STATE_COMPLETED]:
 
+            previous_slot = self._current_slot
             self._current_slot = self._timer_handler.current_slot
+            if previous_slot is not None:
+                # the previous timeslot ends at the start of this one
+                await self.async_execute_exit_actions(previous_slot)
+
             if self._current_slot is not None:
                 _LOGGER.debug(
                     "Schedule {} is triggered, proceed with actions".format(
@@ -299,6 +311,7 @@ class ScheduleEntity(ToggleEntity):
                     self.schedule[const.ATTR_TIMESLOTS][self._current_slot],
                     self.name,
                     self.entity_id,
+                    on_released=self.async_track_release(self._current_slot),
                 )
 
         @callback
@@ -315,6 +328,45 @@ class ScheduleEntity(ToggleEntity):
 
         self.async_write_ha_state()
         self.hass.bus.async_fire(const.EVENT)
+
+    @callback
+    def async_track_release(self, slot: int):
+        """return a callback that marks the actions of a timeslot as released"""
+        self._released_slot = None
+
+        @callback
+        def async_released():
+            self._released_slot = slot
+
+        return async_released
+
+    async def async_execute_exit_actions(self, slot: int):
+        """execute the exit actions of an ended timeslot whose actions were released"""
+        released = self._released_slot == slot
+        self._released_slot = None
+        if not released or self._state in [STATE_OFF, const.STATE_COMPLETED]:
+            return
+
+        timeslot = self.schedule[const.ATTR_TIMESLOTS][slot]
+        if not timeslot.get(const.ATTR_EXIT_ACTIONS):
+            return
+
+        _LOGGER.debug(
+            "Schedule {} has finished timeslot {}, proceed with exit actions".format(
+                self.schedule_id, slot
+            )
+        )
+        await self._action_handler.async_queue_actions(
+            {
+                CONF_CONDITIONS: [],
+                const.ATTR_CONDITION_TYPE: None,
+                const.ATTR_TRACK_CONDITIONS: False,
+                const.ATTR_ACTIONS: timeslot[const.ATTR_EXIT_ACTIONS],
+            },
+            self.name,
+            self.entity_id,
+            source="end of timeslot at {}".format(timeslot[const.ATTR_STOP]),
+        )
 
     async def async_cancel_timer(self):
         """cancel timer"""
@@ -372,7 +424,9 @@ class ScheduleEntity(ToggleEntity):
         if not self.schedule:
             return
         for timeslot in self.schedule[const.ATTR_TIMESLOTS]:
-            for action in timeslot[const.ATTR_ACTIONS]:
+            for action in timeslot[const.ATTR_ACTIONS] + timeslot.get(
+                const.ATTR_EXIT_ACTIONS, []
+            ):
                 if action[ATTR_ENTITY_ID] and action[ATTR_ENTITY_ID] not in entities:
                     entities.append(action[ATTR_ENTITY_ID])
 
@@ -391,6 +445,25 @@ class ScheduleEntity(ToggleEntity):
                 CONF_SERVICE: timeslot["actions"][0][CONF_SERVICE],
                 CONF_SERVICE_DATA: timeslot["actions"][0][ATTR_SERVICE_DATA],
             }
+            for timeslot in self.schedule[const.ATTR_TIMESLOTS]
+        ]
+
+    @property
+    def exit_actions(self):
+        if not self.schedule:
+            return
+
+        def format_exit_action(timeslot):
+            exit_actions = timeslot.get(const.ATTR_EXIT_ACTIONS)
+            if not exit_actions:
+                return None
+            action = {CONF_SERVICE: exit_actions[0][CONF_SERVICE]}
+            if exit_actions[0][ATTR_SERVICE_DATA]:
+                action[CONF_SERVICE_DATA] = exit_actions[0][ATTR_SERVICE_DATA]
+            return action
+
+        return [
+            format_exit_action(timeslot)
             for timeslot in self.schedule[const.ATTR_TIMESLOTS]
         ]
 
@@ -429,6 +502,11 @@ class ScheduleEntity(ToggleEntity):
             else None,
             "tags": self.tags,
         }
+
+        exit_actions = self.exit_actions
+        if exit_actions and any(exit_actions):
+            # only shown when used, so other schedules keep their attributes
+            output["exit_actions"] = exit_actions
 
         return output
 

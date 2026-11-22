@@ -156,6 +156,7 @@ A timeslot defines the timepoints on which a schedule is triggered, together wit
 | `condition_type`   | string  | optional          | Logic to apply when validating multiple conditions                                    | Valid values are:<ul><li>`and`: All conditions must be met</li><li>`or`: One or more of the conditions must be met</li></ul>                                          |
 | `track_conditions` | boolean | optional          | Watch condition entities for changes, repeat the actions once conditions become valid |                                                                                                                                                                       |
 | `actions`          | list    | required          | Actions to execute when the `start` time is reached.                                  | See [Action](#action) for more info.                                                                                                                                  |
+| `exit_actions`     | list    | optional          | Actions to execute when the `stop` time is reached.                                   | Only for timeslots with a `stop` time.<br>Executed only if the `actions` were executed, i.e. the conditions were met at the start or later (with `track_conditions`).<br>Not executed when the schedule is disabled or edited during the timeslot, or when Home Assistant was not running at the `stop` time.<br>See [Action](#action) for more info. |
 
 **Note**:
 

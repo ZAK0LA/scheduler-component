@@ -68,6 +68,7 @@ ATTR_WEEKDAYS = "weekdays"
 ATTR_ENABLED = "enabled"
 ATTR_SCHEDULE_ID = "schedule_id"
 ATTR_ACTIONS = "actions"
+ATTR_EXIT_ACTIONS = "exit_actions"
 ATTR_VALUE = "value"
 ATTR_TAGS = "tags"
 ATTR_SCHEDULES = "schedules"
@@ -135,7 +136,15 @@ ACTION_SCHEMA = vol.Schema(
     }
 )
 
-TIMESLOT_SCHEMA = vol.Schema(
+
+def validate_exit_actions(timeslot: dict) -> dict:
+    """Exit actions are only allowed in timeslots with a stop time."""
+    if timeslot.get(ATTR_EXIT_ACTIONS) and not timeslot.get(ATTR_STOP):
+        raise vol.Invalid("exit_actions require a stop time")
+    return timeslot
+
+
+TIMESLOT_SCHEMA = vol.All(vol.Schema(
     {
         vol.Required(ATTR_START): validate_time,
         vol.Optional(ATTR_STOP): validate_time,
@@ -152,8 +161,9 @@ TIMESLOT_SCHEMA = vol.Schema(
         vol.Required(ATTR_ACTIONS): vol.All(
             cv.ensure_list, vol.Length(min=1), [ACTION_SCHEMA]
         ),
+        vol.Optional(ATTR_EXIT_ACTIONS): vol.All(cv.ensure_list, [ACTION_SCHEMA]),
     }
-)
+), validate_exit_actions)
 
 ADD_SCHEDULE_SCHEMA = vol.Schema(
     {

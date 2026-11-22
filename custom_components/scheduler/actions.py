@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 from homeassistant.core import (
     Context,
@@ -283,6 +284,8 @@ class ActionHandler:
         schedule_entity_id: str,
         skip_initial_execution=False,
         parent_context: Context | None = None,
+        on_released: Callable[[], None] | None = None,
+        source: str | None = None,
     ):
         """add new actions to queue"""
         await self.async_empty_queue()
@@ -291,8 +294,7 @@ class ActionHandler:
         actions = [e for x in data[const.ATTR_ACTIONS] for e in parse_service_call(x)]
         condition_type = data[const.ATTR_CONDITION_TYPE]
         track_conditions = data[const.ATTR_TRACK_CONDITIONS]
-        source = None
-        if const.ATTR_START in data:
+        if source is None and const.ATTR_START in data:
             source = "timeslot at {}".format(data[const.ATTR_START])
         execution = ActionExecution(
             self.hass,
@@ -314,6 +316,7 @@ class ActionHandler:
                     condition_type,
                     track_conditions,
                     execution,
+                    on_released,
                 )
 
             self._queues[entity].add_action(action)
@@ -380,6 +383,7 @@ class ActionQueue:
         condition_type: str,
         track_conditions: bool,
         execution: ActionExecution,
+        on_released: Callable[[], None] | None = None,
     ):
         """create a new action queue"""
         self.hass = hass
@@ -396,6 +400,7 @@ class ActionQueue:
         self._track_conditions = track_conditions
         self._wait_for_available = True
         self._execution = execution
+        self._on_released = on_released
 
         for condition in conditions:
             if (
@@ -479,6 +484,17 @@ class ActionQueue:
                 )
         else:
             self._wait_for_available = False
+            if self._on_released and self.conditions_passed():
+                # the actions ran before the restart, if the conditions allowed it
+                self._on_released()
+
+    def conditions_passed(self) -> bool:
+        """validate the conditions against the current states"""
+        if not len(self._conditions):
+            return True
+        if self._condition_type == const.CONDITION_TYPE_AND:
+            return all(validate_condition(self.hass, item) for item in self._conditions)
+        return any(validate_condition(self.hass, item) for item in self._conditions)
 
     async def async_clear(self):
         """clear action queue object"""
@@ -545,17 +561,9 @@ class ActionQueue:
         self.queue_busy = True
 
         # verify conditions
-        conditions_passed = (
-            (
-                all(validate_condition(self.hass, item) for item in self._conditions)
-                if self._condition_type == const.CONDITION_TYPE_AND
-                else any(
-                    validate_condition(self.hass, item) for item in self._conditions
-                )
-            )
-            if len(self._conditions)
-            else True
-        )
+        conditions_passed = self.conditions_passed()
+        if conditions_passed and self._on_released:
+            self._on_released()
 
         if not conditions_passed and len(self._queue):
             _LOGGER.debug(
