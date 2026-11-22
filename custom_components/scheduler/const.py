@@ -24,6 +24,17 @@ SUN_ENTITY = "sun.sun"
 DAY_TYPE_DAILY = "daily"
 DAY_TYPE_WORKDAY = "workday"
 DAY_TYPE_WEEKEND = "weekend"
+DAY_TYPE_REGULAR_WORKDAY = "regular_workday"
+DAY_TYPE_LAST_WORKDAY = "last_workday"
+DAY_TYPE_REGULAR_DAY_OFF = "regular_day_off"
+DAY_TYPE_LAST_DAY_OFF = "last_day_off"
+# day types that depend on whether the following day is a workday
+DAY_TYPES_FOLLOWING_DAY = [
+    DAY_TYPE_REGULAR_WORKDAY,
+    DAY_TYPE_LAST_WORKDAY,
+    DAY_TYPE_REGULAR_DAY_OFF,
+    DAY_TYPE_LAST_DAY_OFF,
+]
 
 WORKDAY_ENTITY = "binary_sensor.workday_sensor"
 WORKDAY_DOMAIN = "workday"
@@ -31,7 +42,7 @@ WORKDAY_SERVICE_CHECK_DATE = "check_date"
 # dates (relative to today) for which the workday status is cached,
 # covering the dates evaluated when calculating the next trigger
 WORKDAY_CACHE_DAYS_BEFORE = 1
-WORKDAY_CACHE_DAYS_AFTER = 17
+WORKDAY_CACHE_DAYS_AFTER = 18
 
 ATTR_SKIP_CONDITIONS = "skip_conditions"
 ATTR_CONDITION_TYPE = "condition_type"
@@ -175,6 +186,7 @@ ADD_SCHEDULE_SCHEMA = vol.Schema(
                         DAY_TYPE_WEEKEND,
                         DAY_TYPE_DAILY,
                     ]
+                    + DAY_TYPES_FOLLOWING_DAY
                 )
             ],
         ),
@@ -209,6 +221,7 @@ EDIT_SCHEDULE_SCHEMA = vol.Schema(
                         DAY_TYPE_WEEKEND,
                         DAY_TYPE_DAILY,
                     ]
+                    + DAY_TYPES_FOLLOWING_DAY
                 )
             ],
         ),

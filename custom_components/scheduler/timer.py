@@ -224,6 +224,7 @@ class TimerHandler:
         if (
             const.DAY_TYPE_WORKDAY in self._weekdays
             or const.DAY_TYPE_WEEKEND in self._weekdays
+            or any(e in const.DAY_TYPES_FOLLOWING_DAY for e in self._weekdays)
         ):
             # install tracker for updating timer when workday sensor changes
 
@@ -288,8 +289,48 @@ class TimerHandler:
             return None
         return coordinator.workday_cache.get(ts.date())
 
+    def is_workday(self, ts: datetime.datetime) -> bool:
+        """check if the date of a datetime object is a workday"""
+        is_workday = self.workday_status(ts)
+        if is_workday is not None:
+            return is_workday
+
+        workday_sensor = self.hass.states.get(const.WORKDAY_ENTITY)
+        if (
+            workday_sensor
+            and workday_sensor.state in [STATE_ON, STATE_OFF]
+            and is_same_day(ts, dt_util.as_local(dt_util.utcnow()))
+        ):
+            return workday_sensor.state == STATE_ON
+
+        if workday_sensor and ATTR_WORKDAYS in workday_sensor.attributes:
+            workday_list = workday_sensor.attributes[ATTR_WORKDAYS]
+        else:
+            workday_list = WEEKDAYS[0:5]
+        return WEEKDAYS[ts.weekday()] in workday_list
+
+    def day_scope(self, ts: datetime.datetime) -> str:
+        """classify the date of a datetime object by whether it and the following date are workdays"""
+        today = self.is_workday(ts)
+        tomorrow = self.is_workday(ts + datetime.timedelta(days=1))
+        if today:
+            return (
+                const.DAY_TYPE_REGULAR_WORKDAY
+                if tomorrow
+                else const.DAY_TYPE_LAST_WORKDAY
+            )
+        return (
+            const.DAY_TYPE_LAST_DAY_OFF if tomorrow else const.DAY_TYPE_REGULAR_DAY_OFF
+        )
+
     def day_in_weekdays(self, ts: datetime.datetime) -> bool:
         """check if the day of a datetime object is in the allowed list of days"""
+        if (
+            any(e in const.DAY_TYPES_FOLLOWING_DAY for e in self._weekdays)
+            and self.day_scope(ts) in self._weekdays
+        ):
+            return True
+
         day = WEEKDAYS[ts.weekday()]
         workday_sensor = self.hass.states.get(const.WORKDAY_ENTITY)
         is_workday = self.workday_status(ts)
