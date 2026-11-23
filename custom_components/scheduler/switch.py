@@ -33,7 +33,7 @@ from homeassistant.helpers.dispatcher import (
 from . import const
 from .store import ScheduleEntry, async_get_registry
 from .timer import TimerHandler
-from .actions import ActionHandler
+from .actions import ActionHandler, conditions_passed
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,6 +131,7 @@ class ScheduleEntity(ToggleEntity):
         self._timestamps = []
         self._next_entries = []
         self._current_slot = None
+        self._conditions_met = False
         self._init = True
         self._tags = []
 
@@ -224,7 +225,10 @@ class ScheduleEntity(ToggleEntity):
                     )
                     self.coordinator.async_delete_schedule(self.schedule_id)
 
+        previous_slot = self._current_slot
         self._current_slot = self._timer_handler.current_slot
+        if self._init or self._current_slot != previous_slot:
+            self._async_evaluate_conditions()
 
         if self._state not in [STATE_OFF, AlarmControlPanelState.TRIGGERED]:
             if len(self._next_entries) < 1:
@@ -289,6 +293,7 @@ class ScheduleEntity(ToggleEntity):
         if self._state not in [STATE_OFF, const.STATE_COMPLETED]:
 
             self._current_slot = self._timer_handler.current_slot
+            self._async_evaluate_conditions()
             if self._current_slot is not None:
                 _LOGGER.debug(
                     "Schedule {} is triggered, proceed with actions".format(
@@ -315,6 +320,42 @@ class ScheduleEntity(ToggleEntity):
 
         self.async_write_ha_state()
         self.hass.bus.async_fire(const.EVENT)
+
+    @callback
+    def _async_evaluate_conditions(self):
+        """evaluate the conditions of the current timeslot"""
+        if self._current_slot is None or not self.schedule:
+            self._conditions_met = False
+            return
+        timeslot = self.schedule[const.ATTR_TIMESLOTS][self._current_slot]
+        self._conditions_met = conditions_passed(
+            self.hass,
+            timeslot[CONF_CONDITIONS],
+            timeslot[const.ATTR_CONDITION_TYPE],
+        )
+
+    @callback
+    def _async_conditions_changed(self):
+        """a condition entity changed during a timeslot with track_conditions"""
+        if self._current_slot is None or not self.schedule:
+            return
+        timeslot = self.schedule[const.ATTR_TIMESLOTS][self._current_slot]
+        if not timeslot[const.ATTR_TRACK_CONDITIONS]:
+            return
+        conditions_met = self._conditions_met
+        self._async_evaluate_conditions()
+        if conditions_met != self._conditions_met and self.hass is not None:
+            self.async_write_ha_state()
+
+    @property
+    def active(self) -> bool:
+        """a timeslot is running and its conditions are met"""
+        return bool(
+            self.schedule
+            and self.schedule[const.ATTR_ENABLED]
+            and self._current_slot is not None
+            and self._conditions_met
+        )
 
     async def async_cancel_timer(self):
         """cancel timer"""
@@ -428,6 +469,7 @@ class ScheduleEntity(ToggleEntity):
             if len(self._next_entries)
             else None,
             "tags": self.tags,
+            "active": self.active,
         }
 
         return output
@@ -471,7 +513,9 @@ class ScheduleEntity(ToggleEntity):
         self._tags = self.coordinator.async_get_tags_for_schedule(self.schedule_id)
 
         self._timer_handler = TimerHandler(self.hass, self.schedule_id)
-        self._action_handler = ActionHandler(self.hass, self.schedule_id)
+        self._action_handler = ActionHandler(
+            self.hass, self.schedule_id, self._async_conditions_changed
+        )
         _LOGGER.debug("added to hass")
 
     async def async_turn_off(self):

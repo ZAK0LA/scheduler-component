@@ -82,6 +82,21 @@ A scheduler entity can have the following states:
 | `triggered` | Timer is finished and the action is executed. Entity will wait for 1 minute and then reset the timer.                                      |
 | `unknown`   | Something went wrong, the schedule is not running.                                                                                         |
 
+### Active attribute
+The attribute `active` is `true` while the schedule is enabled, a timeslot is running (`current_slot` is set) and the conditions of that timeslot are met. A timeslot without conditions always meets them, and an unavailable condition entity counts as not met. A timeslot without a stop time is active for one minute after its start time, the same period in which the entity is `triggered`.
+
+The conditions are evaluated when the timeslot starts, and when Home Assistant starts or the schedule is enabled or edited during the timeslot. With `track_conditions: true`, they are also evaluated whenever a condition entity changes. Without it, `active` keeps the result from the start of the timeslot, just like the actions do.
+
+This can be used to tell which of several schedules for the same device currently applies:
+
+```yaml
+condition:
+  - condition: state
+    entity_id: switch.schedule_heating
+    attribute: active
+    state: true
+```
+
 
 ### Services
 Since schedules follow the `switch` platform, you can use the `switch.turn_on` and `switch.turn_off` services to enable and disable schedules.
