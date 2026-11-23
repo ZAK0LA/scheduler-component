@@ -227,6 +227,15 @@ def validate_condition(hass: HomeAssistant, condition: dict, *args):
     return result
 
 
+def conditions_passed(hass: HomeAssistant, conditions: list, condition_type: str):
+    """Check whether the conditions of a timeslot are met"""
+    if not len(conditions):
+        return True
+    if condition_type == const.CONDITION_TYPE_AND:
+        return all(validate_condition(hass, item) for item in conditions)
+    return any(validate_condition(hass, item) for item in conditions)
+
+
 def action_has_effect(action: dict, hass: HomeAssistant):
     """check if action has an effect on the entity"""
     if ATTR_ENTITY_ID not in action:
@@ -265,12 +274,14 @@ def action_has_effect(action: dict, hass: HomeAssistant):
 
 
 class ActionHandler:
-    def __init__(self, hass: HomeAssistant, schedule_id: str):
+    def __init__(self, hass: HomeAssistant, schedule_id: str, conditions_changed=None):
         """init"""
         self.hass = hass
         self._queues = {}
         self._timer = None
         self.id = schedule_id
+        # called when a condition entity changes while track_conditions is set
+        self._conditions_changed = conditions_changed
 
         async_dispatcher_connect(
             self.hass, "action_queue_finished", self.async_cleanup_queues
@@ -314,6 +325,7 @@ class ActionHandler:
                     condition_type,
                     track_conditions,
                     execution,
+                    self._conditions_changed,
                 )
 
             self._queues[entity].add_action(action)
@@ -380,6 +392,7 @@ class ActionQueue:
         condition_type: str,
         track_conditions: bool,
         execution: ActionExecution,
+        conditions_changed=None,
     ):
         """create a new action queue"""
         self.hass = hass
@@ -396,6 +409,7 @@ class ActionQueue:
         self._track_conditions = track_conditions
         self._wait_for_available = True
         self._execution = execution
+        self._conditions_changed = conditions_changed
 
         for condition in conditions:
             if (
@@ -428,6 +442,13 @@ class ActionQueue:
             if old_state == new_state:
                 # no change
                 return
+
+            if (
+                entity in self._condition_entities
+                and self._track_conditions
+                and self._conditions_changed
+            ):
+                self._conditions_changed()
 
             if self.queue_busy:
                 return
@@ -545,19 +566,9 @@ class ActionQueue:
         self.queue_busy = True
 
         # verify conditions
-        conditions_passed = (
-            (
-                all(validate_condition(self.hass, item) for item in self._conditions)
-                if self._condition_type == const.CONDITION_TYPE_AND
-                else any(
-                    validate_condition(self.hass, item) for item in self._conditions
-                )
-            )
-            if len(self._conditions)
-            else True
-        )
-
-        if not conditions_passed and len(self._queue):
+        if not conditions_passed(
+            self.hass, self._conditions, self._condition_type
+        ) and len(self._queue):
             _LOGGER.debug(
                 "[{}]: Conditions have failed, skipping execution of actions".format(
                     self.id
