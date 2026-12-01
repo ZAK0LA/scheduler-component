@@ -199,31 +199,7 @@ class ScheduleEntity(ToggleEntity):
             else:
                 await self._action_handler.async_empty_queue()
 
-            if self._current_slot == (
-                len(self.schedule[const.ATTR_TIMESLOTS]) - 1
-            ) and (
-                not self.schedule[const.ATTR_END_DATE]
-                or not date_in_future(self.schedule[const.ATTR_END_DATE])
-            ):
-                # last timeslot has ended
-                # in case period is assigned, the end date must have been reached as well
-
-                if self.schedule[const.ATTR_REPEAT_TYPE] == const.REPEAT_TYPE_PAUSE:
-                    _LOGGER.debug(
-                        "Scheduler {} has finished the last timeslot, turning off".format(
-                            self.schedule_id
-                        )
-                    )
-                    await self.async_turn_off()
-                    self._state = const.STATE_COMPLETED
-
-                elif self.schedule[const.ATTR_REPEAT_TYPE] == const.REPEAT_TYPE_SINGLE:
-                    _LOGGER.debug(
-                        "Scheduler {} has finished the last timeslot, removing".format(
-                            self.schedule_id
-                        )
-                    )
-                    self.coordinator.async_delete_schedule(self.schedule_id)
+            await self.async_finish_last_timeslot(self._current_slot)
 
         previous_slot = self._current_slot
         self._current_slot = self._timer_handler.current_slot
@@ -292,7 +268,18 @@ class ScheduleEntity(ToggleEntity):
 
         if self._state not in [STATE_OFF, const.STATE_COMPLETED]:
 
+            previous_slot = self._current_slot
             self._current_slot = self._timer_handler.current_slot
+            if previous_slot is not None and await self.async_finish_last_timeslot(
+                previous_slot
+            ):
+                # the last timeslot ended at 00:00, where the next day starts
+                self._current_slot = None
+                self._async_evaluate_conditions()
+                self.async_write_ha_state()
+                self.hass.bus.async_fire(const.EVENT)
+                return
+
             self._async_evaluate_conditions()
             if self._current_slot is not None:
                 _LOGGER.debug(
@@ -356,6 +343,37 @@ class ScheduleEntity(ToggleEntity):
             and self._current_slot is not None
             and self._conditions_met
         )
+
+    async def async_finish_last_timeslot(self, slot: int) -> bool:
+        """turn off or remove a schedule without repeat after its last timeslot"""
+        if slot != len(self.schedule[const.ATTR_TIMESLOTS]) - 1:
+            return False
+        if self.schedule[const.ATTR_END_DATE] and date_in_future(
+            self.schedule[const.ATTR_END_DATE]
+        ):
+            # in case period is assigned, the end date must have been reached as well
+            return False
+
+        if self.schedule[const.ATTR_REPEAT_TYPE] == const.REPEAT_TYPE_PAUSE:
+            _LOGGER.debug(
+                "Scheduler {} has finished the last timeslot, turning off".format(
+                    self.schedule_id
+                )
+            )
+            await self.async_turn_off()
+            self._state = const.STATE_COMPLETED
+            return True
+
+        if self.schedule[const.ATTR_REPEAT_TYPE] == const.REPEAT_TYPE_SINGLE:
+            _LOGGER.debug(
+                "Scheduler {} has finished the last timeslot, removing".format(
+                    self.schedule_id
+                )
+            )
+            self.coordinator.async_delete_schedule(self.schedule_id)
+            return True
+
+        return False
 
     async def async_cancel_timer(self):
         """cancel timer"""

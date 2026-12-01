@@ -509,21 +509,32 @@ class TimerHandler:
         if now is None:
             now = dt_util.as_local(dt_util.utcnow())
 
-        def unwrap_end_of_day(time_str: str):
-            if time_str == "00:00:00":
-                return "23:59:59"
-            else:
-                return time_str
-
         # calculate next stop of all timeslots
         timestamps = []
+        # the start of a timeslot is searched in the day before this point
+        references = []
         for slot in self._timeslots:
-            if slot[const.ATTR_STOP] is not None:
-                timestamps.append(
-                    self.calculate_timestamp(
-                        unwrap_end_of_day(slot[const.ATTR_STOP]), now
-                    )
+            if slot[const.ATTR_STOP] == "00:00:00":
+                # a stop at 00:00 is the end of the day. The day is found through
+                # 23:59:59, so it stays the day of the timeslot, and the timeslot
+                # ends one second later, at midnight. Searching from 1 second ago
+                # keeps the last second of the day in the timeslot.
+                last_second = self.calculate_timestamp(
+                    "23:59:59", now - datetime.timedelta(seconds=1)
                 )
+                references.append(last_second)
+                timestamps.append(
+                    dt_util.as_local(
+                        dt_util.as_utc(last_second) + datetime.timedelta(seconds=1)
+                    )
+                    if last_second is not None
+                    else None
+                )
+            elif slot[const.ATTR_STOP] is not None:
+                timestamps.append(
+                    self.calculate_timestamp(slot[const.ATTR_STOP], now)
+                )
+                references.append(timestamps[-1])
             else:
                 ts = self.calculate_timestamp(slot[const.ATTR_START], now)
                 if ts is None:
@@ -533,6 +544,7 @@ class TimerHandler:
                     timestamps.append(
                         self.calculate_timestamp(ts.strftime("%H:%M:%S"), now)
                     )
+                references.append(timestamps[-1])
 
         # calculate timeslot that will end soonest
         remaining = [
@@ -552,7 +564,7 @@ class TimerHandler:
 
             start = self.calculate_timestamp(
                 self._timeslots[next_slot_end][const.ATTR_START],
-                stop - datetime.timedelta(days=1),
+                references[next_slot_end] - datetime.timedelta(days=1),
             )
 
             if start is not None:
