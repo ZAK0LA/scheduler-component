@@ -2,7 +2,7 @@
   "domain": "scheduler",
   "name": "Scheduler",
   "codeowners": [
-    "@nielsfaber"
+    "@ZAK0LA"
   ],
   "config_flow": true,
   "dependencies": [
